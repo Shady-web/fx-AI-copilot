@@ -1,9 +1,9 @@
 # Forex Copilot — `copilot/`
 
 Single-trader forex trading copilot. This package currently covers **M0
-(scaffold + config)** and **M1 (MT5 data layer)** of the
-[build plan](../docs/BUILD_PLAN.md). Indicators, rules, alerts, paper trading
-and the AI layer are later milestones.
+(scaffold + config)**, **M1 (MT5 data layer)** and **M2 (indicator engine)**
+of the [build plan](../docs/BUILD_PLAN.md). Rules, alerts, backtesting, paper
+trading and the AI layer are later milestones.
 
 The data layer is **poll-based** (no WebSockets): the monitor loop wakes on
 each candle close and pulls fresh OHLC from a running MetaTrader5 terminal.
@@ -18,8 +18,40 @@ copilot/
   data/
     mt5_client.py   # connect / get_ohlc / get_last_tick
     candles.py      # candle-close detection + last-N-closed helper
+  indicators/
+    engine.py       # config-driven indicator engine (registry dispatch)
   tests/
 ```
+
+## Indicator engine (M2)
+
+`indicators/engine.py` computes indicators from a list of config-driven
+*specs* and appends them to a copy of an OHLC DataFrame (input never mutated):
+
+```python
+from copilot.indicators import engine
+
+specs = [
+    {"name": "rsi",  "params": {"length": 14}, "column": "rsi_14"},
+    {"name": "ema",  "params": {"length": 50}},
+    {"name": "macd", "params": {"fast": 12, "slow": 26, "signal": 9}},
+    {"name": "vwap"},
+]
+df = engine.compute(ohlc_df, specs)   # ohlc_df from mt5_client.get_ohlc(...)
+```
+
+- **Supported:** `rsi`, `ema`, `sma`, `macd` (line/signal/hist), `atr`, `vwap`.
+- **Dispatch is a registry** — adding an indicator is one `@register("name")`
+  function, not edits scattered through `compute`.
+- Unknown indicator name → `ValueError` listing the supported set.
+- Duplicate output column names across specs → `ValueError`.
+- Insufficient lookback (e.g. RSI length 14 on 10 rows) → leading `NaN`s, no
+  crash.
+- **VWAP** is session-anchored to the **UTC calendar day** (typical price
+  `(H+L+C)/3` weighted by `tick_volume`).
+- **Backend:** implemented directly on pandas/numpy with standard formulas
+  (Wilder's RSI/ATR, canonical EMA/MACD). See `requirements.txt` for why
+  `pandas-ta` is optional rather than a hard dependency.
 
 ## Install
 
