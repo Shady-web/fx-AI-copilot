@@ -1,5 +1,17 @@
 MetaTrader5==5.0.45
 pandas>=2.0,<3.0
+numpy>=1.24
 pyyaml>=6.0,<7.0
 python-dotenv>=1.0,<2.0
 pytest>=8.0,<9.0
+
+# --- Indicator backend (M2) ---
+# The M2 indicator engine (indicators/engine.py) is implemented directly on
+# pandas/numpy using standard formulas, so no extra runtime dependency is
+# required. `pandas-ta` was the intended backend, but it is NOT installed by
+# default because:
+#   * the maintained 0.4.x line requires Python >=3.12, and
+#   * the 0.3.x line breaks on import under numpy 2.x (`from numpy import NaN`).
+# If you run on Python >=3.12 (or numpy <2) and want to swap in pandas-ta as an
+# alternative backend, install it explicitly:
+#   pip install "pandas-ta>=0.3.14b"
