@@ -1,8 +1,8 @@
 # Forex Copilot — `copilot/`
 
 Single-trader forex trading copilot. This package currently covers **M0
-(scaffold + config)**, **M1 (Tiingo FX data layer)** and **M2 (indicator
-engine)** of the [build plan](../docs/BUILD_PLAN.md). Rules, alerts,
+(scaffold + config)**, **M1 (Tiingo FX data layer)**, **M2 (indicator engine)**
+and **M3 (rule engine)** of the [build plan](../docs/BUILD_PLAN.md). Alerts,
 backtesting, paper trading and the AI layer are later milestones.
 
 The data layer is **poll-based** (no WebSockets): the monitor loop wakes on
@@ -96,6 +96,41 @@ df = engine.compute(ohlc_df, specs)   # ohlc_df from tiingo_client.get_ohlc(...)
 - **Backend:** implemented directly on pandas/numpy with standard formulas
   (Wilder's RSI/ATR, canonical EMA/MACD). See `requirements.txt` for why
   `pandas-ta` is optional rather than a hard dependency.
+
+## Rule engine (M3)
+
+`rules/` evaluates config-driven **setups** against per-timeframe indicator
+DataFrames (from M2). A **Setup** is a named strategy: an ordered list of
+**Conditions** that must all pass (AND), plus an optional `any_of` group (OR).
+Multi-timeframe is first-class — a setup can require RSI on M5 *and* structure
+on H4.
+
+```python
+from copilot.rules import load_setups, evaluate
+
+setups = load_setups("copilot/tests/fixtures/sample_setup.yaml")
+market_state = {"M5": m5_df, "H4": h4_df}   # M2 indicator frames per timeframe
+result = evaluate(setups[0], market_state)
+result.matched            # bool
+result.passed, result.failed   # human-readable per-condition detail
+```
+
+- **Operators** (registry — adding one is a single `@operator("name")` entry):
+  `>`, `<`, `>=`, `<=`, `==` (float-tolerant), `crosses_above`,
+  `crosses_below`, `break_of_structure` (breaks the prior N-candle swing
+  high/low — simple, documented, refinable).
+- A condition's `right` target is a constant **or** a `Reference` to another
+  value (same or different timeframe), with optional `lookback`.
+- Evaluation uses the **latest closed candle** per timeframe (no lookahead).
+- **Edge cases:** a referenced column/timeframe missing from `market_state`
+  raises a clear `ValueError` naming the setup and column; insufficient candles
+  for a cross/lookback/BOS degrades that condition to `False` (noted in
+  `failed`) rather than crashing; an empty `conditions` list is rejected at load.
+- `MatchResult` carries per-condition pass/fail detail (feeds alert
+  explanations in a later milestone).
+
+See `tests/fixtures/sample_setup.yaml` for an illustrative multi-timeframe
+setup with an `any_of` group.
 
 ## Indicator validation (calibration)
 

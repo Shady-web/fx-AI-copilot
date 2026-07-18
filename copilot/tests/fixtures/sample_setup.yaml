@@ -1,0 +1,20 @@
+# Sample setup fixture for the M3 rule engine.
+#
+# Config-driven only — this is illustrative structure, not the trader's real
+# strategy (which arrives later). It exercises multi-timeframe AND logic plus an
+# any_of (OR) group.
+#
+# "rsi_oversold_pullback": go long when M5 momentum is oversold WHILE the H4
+# trend is up (close above its H4 EMA-50), AND at least one trigger fires — a
+# fast/slow EMA cross up on M5, OR a break of structure to the upside.
+
+setups:
+  - name: rsi_oversold_pullback
+    description: M5 RSI oversold during an H4 uptrend, with a momentum trigger.
+    direction: long
+    conditions:
+      - {left: rsi_14, timeframe: M5, operator: "<", right: 30}
+      - {left: close, timeframe: H4, operator: ">", right: {column: ema_50, timeframe: H4}}
+    any_of:
+      - {left: ema_9, timeframe: M5, operator: crosses_above, right: {column: ema_21, timeframe: M5}}
+      - {left: close, timeframe: M5, operator: break_of_structure, params: {lookback: 3, side: high}}
