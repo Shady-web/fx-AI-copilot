@@ -1,9 +1,18 @@
-MetaTrader5==5.0.45
 pandas>=2.0,<3.0
 numpy>=1.24
+requests>=2.31,<3.0
 pyyaml>=6.0,<7.0
 python-dotenv>=1.0,<2.0
 pytest>=8.0,<9.0
+
+# --- Data layer ---
+# Forex OHLC comes from the Tiingo FX REST API (cross-platform, email-only
+# signup, no broker account). Set TIINGO_API_TOKEN in .env. This replaces the
+# previous terminal-based data source, so no broker terminal is required.
+#
+# Note: Tiingo FX does not provide volume, so `tick_volume` is always NA and
+# VWAP is not computable from this source (the VWAP indicator raises rather
+# than emit garbage).
 
 # --- Indicator backend (M2) ---
 # The M2 indicator engine (indicators/engine.py) is implemented directly on

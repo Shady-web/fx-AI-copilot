@@ -1,7 +1,7 @@
 """Tests for the parity comparison logic (M2.5).
 
 These exercise the pure comparison in ``tools.parity_check`` with tiny
-synthetic fixtures — no live MT5 terminal required. They confirm the checker
+synthetic fixtures — no live data source required. They confirm the checker
 PASSES on matching values and FAILS on a deliberately mismatched indicator,
 flagging the right one.
 """

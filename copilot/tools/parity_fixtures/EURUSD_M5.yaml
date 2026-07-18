@@ -1,18 +1,20 @@
 # Example parity fixture — EURUSD M5.
 #
 # THESE ARE PLACEHOLDER VALUES so the format is obvious. Replace them with real
-# numbers read off the MT5 Data Window (Ctrl+D) for the matching candles before
-# running the parity check for real.
+# numbers read off your charting platform (e.g. TradingView) for the matching
+# candles before running the parity check for real. Easiest path: generate a
+# fresh scaffold with real timestamps via `parity_check scaffold`, then fill it.
 #
 # How to fill this in:
-#   1. Open the EURUSD M5 chart in MT5 and attach SMA(14), EMA(14), RSI(14),
-#      ATR(14) and VWAP with the same params as `specs` below.
-#   2. Open the Data Window (Ctrl+D), hover each candle, and read the values.
-#   3. Record the candle time as its UTC instant. The Data Window shows SERVER
-#      time (usually not UTC) — convert using your broker's offset so these
-#      timestamps line up with the M1 data layer (which returns UTC).
-#   4. For VWAP, set session_offset_hours below to your broker's UTC offset so
-#      the daily anchor matches the chart.
+#   1. Open the EURUSD M5 chart on your platform and attach SMA(14), EMA(14),
+#      RSI(14), ATR(14) and MACD(12,26,9) with the same params as `specs` below.
+#   2. Read each indicator's value and the candle time from the platform.
+#   3. Record the candle time as its UTC instant. If the platform shows
+#      local/exchange time, convert to UTC so timestamps line up with the data
+#      layer (which returns UTC).
+#
+# Note: VWAP is not listed — the Tiingo FX source provides no volume, so VWAP
+# is not computable from it.
 
 symbol: EURUSD
 timeframe: M5
@@ -20,35 +22,35 @@ timeframe: M5
 # Indicator specs (same shape the M2 engine consumes). The output column each
 # produces is what gets matched against the per-candle values below.
 specs:
-  - {name: sma,  params: {length: 14}}          # -> sma_14
-  - {name: ema,  params: {length: 14}}          # -> ema_14
-  - {name: rsi,  params: {length: 14}}          # -> rsi_14
-  - {name: atr,  params: {length: 14}}          # -> atr_14
-  - {name: vwap, params: {session_offset_hours: 0}}  # -> vwap (0 == UTC anchor)
+  - {name: sma,  params: {length: 14}}                        # -> sma_14
+  - {name: ema,  params: {length: 14}}                        # -> ema_14
+  - {name: rsi,  params: {length: 14}}                        # -> rsi_14
+  - {name: atr,  params: {length: 14}}                        # -> atr_14
+  - {name: macd, params: {fast: 12, slow: 26, signal: 9}}     # -> macd_12_26_9
 
-# Reference values from the MT5 Data Window, keyed by candle time (UTC).
+# Reference values from your charting platform, keyed by candle time (UTC).
 candles:
   - time: "2024-01-15T09:00:00Z"
     sma_14: 1.09510
     ema_14: 1.09515
     rsi_14: 55.2
     atr_14: 0.00041
-    vwap: 1.09480
+    macd_12_26_9: 0.00012
   - time: "2024-01-15T09:05:00Z"
     sma_14: 1.09512
     ema_14: 1.09518
     rsi_14: 56.1
     atr_14: 0.00040
-    vwap: 1.09485
+    macd_12_26_9: 0.00013
   - time: "2024-01-15T09:10:00Z"
     sma_14: 1.09514
     ema_14: 1.09521
     rsi_14: 57.0
     atr_14: 0.00039
-    vwap: 1.09489
+    macd_12_26_9: 0.00014
   - time: "2024-01-15T09:15:00Z"
     sma_14: 1.09517
     ema_14: 1.09525
     rsi_14: 58.4
     atr_14: 0.00039
-    vwap: 1.09492
+    macd_12_26_9: 0.00015

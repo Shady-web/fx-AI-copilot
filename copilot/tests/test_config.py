@@ -8,10 +8,9 @@ import pytest
 
 from copilot.config import (
     Config,
-    MT5Credentials,
     load_config,
-    load_credentials,
     load_settings,
+    load_token,
 )
 
 
@@ -45,43 +44,34 @@ def test_load_settings_missing_file_raises(tmp_path: Path) -> None:
         load_settings(tmp_path / "does_not_exist.yaml")
 
 
-def test_missing_env_handled_gracefully(tmp_path: Path, monkeypatch) -> None:
-    """With no .env and no env vars, credentials load as None (no error)."""
-    for var in ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER", "MT5_PATH"):
-        monkeypatch.delenv(var, raising=False)
-
-    creds = load_credentials(env_path=tmp_path / "nonexistent.env")
-    assert isinstance(creds, MT5Credentials)
-    assert creds.login is None
-    assert creds.password is None
-    assert creds.server is None
-    assert creds.path is None
-    assert creds.is_complete() is False
+def test_missing_token_handled_gracefully(tmp_path: Path, monkeypatch) -> None:
+    """With no .env and no env var, the token loads as None (no error)."""
+    monkeypatch.delenv("TIINGO_API_TOKEN", raising=False)
+    token = load_token(env_path=tmp_path / "nonexistent.env")
+    assert token is None
 
 
-def test_credentials_read_from_env(tmp_path: Path, monkeypatch) -> None:
-    """Credentials are sourced from the environment, with login coerced to int."""
-    monkeypatch.setenv("MT5_LOGIN", "123456")
-    monkeypatch.setenv("MT5_PASSWORD", "secret")
-    monkeypatch.setenv("MT5_SERVER", "Broker-Demo")
-    monkeypatch.setenv("MT5_PATH", "/path/to/terminal64.exe")
-
-    creds = load_credentials(env_path=tmp_path / "nonexistent.env")
-    assert creds.login == 123456
-    assert creds.password == "secret"
-    assert creds.server == "Broker-Demo"
-    assert creds.path == "/path/to/terminal64.exe"
-    assert creds.is_complete() is True
+def test_token_read_from_env(tmp_path: Path, monkeypatch) -> None:
+    """The token is sourced from the environment."""
+    monkeypatch.setenv("TIINGO_API_TOKEN", "abc123")
+    token = load_token(env_path=tmp_path / "nonexistent.env")
+    assert token == "abc123"
 
 
-def test_blank_env_values_become_none(tmp_path: Path, monkeypatch) -> None:
-    """Empty/whitespace env values normalize to None rather than empty strings."""
-    monkeypatch.setenv("MT5_LOGIN", "")
-    monkeypatch.setenv("MT5_PASSWORD", "   ")
-    monkeypatch.delenv("MT5_SERVER", raising=False)
-    monkeypatch.delenv("MT5_PATH", raising=False)
+def test_blank_token_becomes_none(tmp_path: Path, monkeypatch) -> None:
+    """An empty/whitespace token normalizes to None rather than an empty string."""
+    monkeypatch.setenv("TIINGO_API_TOKEN", "   ")
+    token = load_token(env_path=tmp_path / "nonexistent.env")
+    assert token is None
 
-    creds = load_credentials(env_path=tmp_path / "nonexistent.env")
-    assert creds.login is None
-    assert creds.password is None
-    assert creds.is_complete() is False
+
+def test_config_has_token_flag(tmp_path: Path, monkeypatch) -> None:
+    """Config.has_token reflects whether a token is configured."""
+    monkeypatch.setenv("TIINGO_API_TOKEN", "abc123")
+    config = load_config(env_path=tmp_path / "nonexistent.env")
+    assert config.tiingo_token == "abc123"
+    assert config.has_token is True
+
+    monkeypatch.delenv("TIINGO_API_TOKEN", raising=False)
+    config2 = load_config(env_path=tmp_path / "nonexistent.env")
+    assert config2.has_token is False
