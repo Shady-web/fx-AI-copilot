@@ -258,27 +258,39 @@ def _vwap(
 ) -> list[tuple[str, pd.Series]]:
     """Session-anchored VWAP.
 
-    **Anchoring:** the session resets at the start of each *broker* trading
-    day. The forex convention is broker 00:00, and an MT5 server clock is
-    usually **not** UTC — so ``session_offset_hours`` shifts the UTC candle
-    time to broker local time before flooring to the day. Example: a broker on
-    UTC+2 uses ``session_offset_hours: 2`` so that 22:00 UTC (00:00 broker)
-    starts a new session. The default of ``0`` anchors to the UTC calendar day.
+    **Anchoring:** the session resets at the start of each trading day. The
+    forex convention is the broker/session 00:00, which is often **not** UTC —
+    so ``session_offset_hours`` shifts the UTC candle time to session-local
+    time before flooring to the day. Example: a session on UTC+2 uses
+    ``session_offset_hours: 2`` so that 22:00 UTC (00:00 local) starts a new
+    session. The default of ``0`` anchors to the UTC calendar day.
 
     Within a session VWAP is the running sum of ``typical_price *
     tick_volume`` over the running sum of ``tick_volume``, where
     ``typical_price = (high + low + close) / 3``.
 
+    **Volume requirement:** VWAP needs real volume. The Tiingo FX source does
+    not provide it (``tick_volume`` is all-NA), so this raises a clear error
+    rather than emit garbage. Disable VWAP in config when using an FX source
+    without volume, or supply a source that has it.
+
     Params:
         session_offset_hours: Broker UTC offset in hours (int/float, default
-            0). Set this to the broker's server-time offset so the daily
-            anchor matches the trader's MT5 chart.
+            0). Set this to the source's session offset so the daily anchor
+            matches the trader's chart.
     """
     _require(df, ["high", "low", "close", "tick_volume", "time"], "VWAP")
 
+    volume = df["tick_volume"]
+    if len(df) > 0 and volume.isna().all():
+        raise ValueError(
+            "VWAP requires volume, but 'tick_volume' is entirely missing "
+            "(the Tiingo FX source provides no volume). Disable VWAP in config "
+            "or use a data source that includes volume."
+        )
+
     offset_hours = float(params.get("session_offset_hours", 0))
     typical = (df["high"] + df["low"] + df["close"]) / 3.0
-    volume = df["tick_volume"]
     broker_time = pd.to_datetime(df["time"], utc=True) + pd.Timedelta(
         hours=offset_hours
     )

@@ -1,55 +1,48 @@
-"""M2.5 — Indicator parity check (calibration, not a feature).
+"""Indicator parity check (calibration, not a feature).
 
-Confirms the copilot's natively computed indicator values match what MT5
-actually shows on the *same* candles, catching systematic formula errors
-(wrong smoothing, wrong seeding, wrong VWAP anchor) before the rule engine is
-built on top of them.
+Confirms the copilot's natively computed indicator values match what a trusted
+charting platform (e.g. TradingView) shows on the *same* candles, catching
+systematic formula errors (wrong smoothing, wrong seeding) before the rule
+engine is built on top of them.
 
 Why a manual fixture
 --------------------
-The ``MetaTrader5`` Python package does **not** expose indicator buffers.
-``iRSI`` / ``iMA`` / ``iATR`` are MQL5 (terminal-side) and are not callable
-from Python, so reference values cannot be pulled through the Python API.
-Instead, reference values are read by hand off MT5's **Data Window** and stored
-in a YAML fixture keyed by candle timestamp.
-
-    (Optional, not built here: a small MQL5 exporter script could dump
-    indicator buffers to CSV for automated fixtures. Ask if you want it.)
+Reference values are read by hand off a charting platform's data/values window
+and stored in a YAML fixture keyed by candle timestamp. (The copilot's OHLC
+comes from Tiingo; the reference indicator values come from wherever the trader
+actually reads their charts.)
 
 How to populate a fixture (manual step)
 ---------------------------------------
-1. In the MT5 terminal, open the chart for the symbol + timeframe.
+1. Open the chart for the symbol + timeframe on your charting platform.
 2. Attach the indicator(s) with the same parameters as the fixture ``specs``.
-3. Open the Data Window (Ctrl+D).
-4. Hover each candle you want to record; read the indicator value and the
-   candle time from the Data Window.
+3. Open the platform's data/values readout for a candle.
+4. Read each indicator value and the candle time.
 5. Write each candle into the fixture YAML under ``candles:`` keyed by the
-   candle's time. **Timezone note:** the Data Window shows *server* time,
-   which is usually not UTC. The M1 data layer returns UTC timestamps, so
-   record each fixture ``time`` as the UTC instant of that candle (convert
-   from server time using the broker's offset) so timestamps line up.
+   candle's time. **Timezone note:** if the platform shows local/exchange time,
+   convert to the UTC instant — the data layer returns UTC timestamps, so the
+   fixture ``time`` must be UTC for candles to line up.
 
 Known convention caveats (verify against the trader's chart)
 ------------------------------------------------------------
-* RSI / ATR use **Wilder's** smoothing (alpha = 1/length) — matches MT5.
+* RSI / ATR use **Wilder's** smoothing (alpha = 1/length) — the common default.
 * EMA uses a recursive ``adjust=False`` EMA; after the warmup window it
-  converges to MT5's EMA regardless of the exact seed, which is why warmup
-  candles are excluded from the comparison.
-* VWAP anchors at **broker 00:00** via ``session_offset_hours`` — set it to
-  the broker's server-time UTC offset (MT5 server time is usually not UTC).
-* MACD: MT5's built-in MACD uses an **SMA** signal line, whereas this engine
-  uses an EMA signal line. If you compare MACD signal/histogram against MT5's
-  default MACD, expect divergence there by design — compare the MACD *line*,
-  or switch the trader's chart to an EMA-signal MACD.
+  converges regardless of the exact seed, which is why warmup candles are
+  excluded from the comparison.
+* MACD: some platforms use an **SMA** signal line while this engine uses an EMA
+  signal line — if so, expect the signal/histogram to diverge by design;
+  compare the MACD *line*, or match the platform's signal type.
+* VWAP is **omitted** by default: the Tiingo FX source has no volume, so VWAP
+  is not computable there.
 
-Run (two steps, both need a live terminal)::
+Run (two steps; scaffold needs live data access)::
 
     # 1. Scaffold a fill-in fixture from live candles:
     python -m copilot.tools.parity_check scaffold \\
         --symbol EURUSD --timeframe M5 --rows 5 \\
         --out copilot/tools/parity_fixtures/EURUSD_M5.yaml
 
-    # 2. Fill the blank fields from the Data Window, then compare:
+    # 2. Fill the blank fields from your chart, then compare:
     python -m copilot.tools.parity_check check \\
         --fixture copilot/tools/parity_fixtures/EURUSD_M5.yaml
 
@@ -59,7 +52,6 @@ The ``check`` command exits non-zero if any indicator exceeds its tolerance.
 from __future__ import annotations
 
 import argparse
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -86,15 +78,13 @@ TOLERANCES: dict[str, float] = {
 # Fallback tolerance for any indicator type not listed above.
 DEFAULT_TOLERANCE = 1e-4
 
-# Default indicator set for scaffolding a fixture — the six M2 indicators.
-# ``session_offset_hours`` starts at 0 (UTC); set it to the broker offset when
-# filling the fixture so VWAP anchors at broker 00:00.
+# Default indicator set for scaffolding a fixture. VWAP is omitted because the
+# Tiingo FX source provides no volume (VWAP is not computable there).
 DEFAULT_SPECS: list[dict[str, Any]] = [
     {"name": "sma", "params": {"length": 14}},
     {"name": "ema", "params": {"length": 14}},
     {"name": "rsi", "params": {"length": 14}},
     {"name": "atr", "params": {"length": 14}},
-    {"name": "vwap", "params": {"session_offset_hours": 0}},
     {"name": "macd", "params": {"fast": 12, "slow": 26, "signal": 9}},
 ]
 
@@ -196,14 +186,14 @@ def compare(
 ) -> list[IndicatorDiff]:
     """Compare computed indicator columns against reference values.
 
-    Pure and MT5-free so it can be unit-tested. Both frames are indexed by
+    Pure and network-free so it can be unit-tested. Both frames are indexed by
     candle time; only columns present in ``reference`` are compared, and only
     on their shared timestamps. The first ``warmups[column]`` candles (by time)
     are dropped to avoid penalizing warmup-window seeding differences.
 
     Args:
         computed: Engine output, indexed by candle time.
-        reference: MT5 reference values, indexed by candle time.
+        reference: Charting-platform reference values, indexed by candle time.
         tolerances: Max abs diff per column.
         warmups: Number of leading candles to skip per column.
 
@@ -291,9 +281,9 @@ def build_scaffold(
 
     Emits a fixture skeleton for the last ``n_rows`` candles: correct UTC
     timestamps and indicator column names, with the reference fields left
-    **blank** for the user to fill from the MT5 Data Window. The copilot's own
-    computed value is shown in a comment next to each field as a sanity guide
-    (and so a gross mismatch is obvious while typing).
+    **blank** for the user to fill from their charting platform. The copilot's
+    own computed value is shown in a comment next to each field as a sanity
+    guide (and so a gross mismatch is obvious while typing).
 
     Left blank on purpose: a blank field parses to null → NaN → excluded from
     the comparison (``n_compared == 0`` → reported as needing values), so an
@@ -321,19 +311,17 @@ def build_scaffold(
 
     lines = [
         "# Parity fixture scaffold — FILL IN the blank reference fields below.",
-        "# Each blank value must be replaced with the number read off the MT5",
-        "# Data Window (Ctrl+D) for that candle. The `# copilot:` comment shows",
+        "# Each blank value must be replaced with the number read off your",
+        "# charting platform for that candle. The `# copilot:` comment shows",
         "# what this engine computed, as a sanity guide — do NOT just copy it,",
         "# that would compare the engine to itself. Blank fields are treated as",
         "# missing and will be reported until you fill them.",
         "#",
-        "# Timezone: the Data Window shows SERVER time (usually not UTC). These",
-        "# timestamps are UTC (from the M1 layer) — line candles up by instant,",
-        "# converting from server time using your broker's offset.",
-        "# For VWAP, set session_offset_hours (in specs) to your broker offset.",
+        "# Timezone: if your platform shows local/exchange time, convert to the",
+        "# UTC instant — these timestamps are UTC, so they must line up.",
         "#",
-        "# Note: MT5's built-in MACD uses an SMA signal line; this engine uses an",
-        "# EMA signal line — expect macd_*_signal / _hist to diverge by design.",
+        "# Note: if your platform's MACD uses an SMA signal line, this engine",
+        "# uses an EMA signal line — expect macd_*_signal / _hist to diverge.",
         "",
         header.strip(),
         "",
@@ -359,7 +347,7 @@ def scaffold_from_terminal(
     count: int,
     n_rows: int,
 ) -> str:
-    """Pull candles from MT5, compute indicators, and build a fixture scaffold.
+    """Pull candles from Tiingo, compute indicators, and build a scaffold.
 
     Args:
         symbol: Instrument symbol.
@@ -371,16 +359,15 @@ def scaffold_from_terminal(
     Returns:
         The fixture YAML as a string.
     """
-    from copilot.data import mt5_client  # lazy: Windows-only package
+    from copilot.data import tiingo_client  # lazy: needs a token + network
 
-    with mt5_client.session():
-        df = mt5_client.get_ohlc(symbol, timeframe, count)
+    df = tiingo_client.get_ohlc(symbol, timeframe, count)
     computed = engine.compute(df, specs)
     return build_scaffold(symbol, timeframe, specs, computed, n_rows)
 
 
 def run_parity(fixture: Fixture, count: int) -> list[IndicatorDiff]:
-    """Fetch candles from MT5, compute indicators, and compare to the fixture.
+    """Fetch candles from Tiingo, compute indicators, and compare to the fixture.
 
     Args:
         fixture: The loaded reference fixture.
@@ -390,12 +377,11 @@ def run_parity(fixture: Fixture, count: int) -> list[IndicatorDiff]:
     Returns:
         The comparison results.
     """
-    # Imported lazily so the comparison logic (and its unit test) never needs
-    # the Windows-only MetaTrader5 package.
-    from copilot.data import mt5_client
+    # Imported lazily so the comparison logic (and its unit test) never needs a
+    # token or network access.
+    from copilot.data import tiingo_client
 
-    with mt5_client.session():
-        df = mt5_client.get_ohlc(fixture.symbol, fixture.timeframe, count)
+    df = tiingo_client.get_ohlc(fixture.symbol, fixture.timeframe, count)
 
     computed = engine.compute(df, fixture.specs)
     computed = computed.set_index("time")
@@ -442,14 +428,14 @@ def _run_scaffold(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point. Returns a process exit code (0 pass, 1 fail)."""
-    parser = argparse.ArgumentParser(description="MT5 indicator parity check")
+    parser = argparse.ArgumentParser(description="Indicator parity check")
     sub = parser.add_subparsers(dest="command", required=True)
 
     check = sub.add_parser("check", help="Compare engine values to a fixture.")
     check.add_argument("--fixture", required=True, help="Parity fixture YAML.")
     check.add_argument(
         "--count", type=int, default=500,
-        help="Closed candles to pull from MT5 (default 500).",
+        help="Closed candles to pull from Tiingo (default 500).",
     )
     check.set_defaults(func=_run_check)
 
@@ -460,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     scaffold.add_argument("--timeframe", required=True, help="e.g. M5")
     scaffold.add_argument(
         "--count", type=int, default=500,
-        help="Closed candles to pull from MT5 (default 500).",
+        help="Closed candles to pull from Tiingo (default 500).",
     )
     scaffold.add_argument(
         "--rows", type=int, default=5,
@@ -468,7 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     scaffold.add_argument(
         "--specs-from", default=None,
-        help="Reuse the specs from an existing fixture (default: the six).",
+        help="Reuse the specs from an existing fixture (default: the built-in set).",
     )
     scaffold.add_argument("--out", default=None, help="Write YAML here.")
     scaffold.set_defaults(func=_run_scaffold)

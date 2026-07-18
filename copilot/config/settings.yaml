@@ -1,14 +1,15 @@
 # Non-secret configuration for the forex copilot.
-# Secrets (MT5 login/password/server/path) live in `.env`, never here.
+# The secret (Tiingo API token) lives in `.env`, never here.
 #
 # The values below are PLACEHOLDERS. The real watchlist and timeframes come
 # from the trader profile (questionnaire) in a later milestone.
 
 data:
-  # Symbols the monitor loop watches.
+  # Symbols the monitor loop watches. Any common form works — EURUSD, EUR_USD,
+  # or eurusd — the data layer normalizes to Tiingo's lowercase ticker.
   watchlist:
     - EURUSD
-  # Timeframe roles mapped to MT5 timeframe strings.
+  # Timeframe roles mapped to internal timeframe codes (M5/M15/H1/H4/D).
   default_timeframes:
     entry: M5
     confirmation: M15

@@ -2,16 +2,14 @@
 
 from copilot.config.loader import (
     Config,
-    MT5Credentials,
     load_config,
-    load_credentials,
     load_settings,
+    load_token,
 )
 
 __all__ = [
     "Config",
-    "MT5Credentials",
     "load_config",
-    "load_credentials",
     "load_settings",
+    "load_token",
 ]

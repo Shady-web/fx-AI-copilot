@@ -1,7 +1,7 @@
 """Candle-close detection and helpers (poll-based, no WebSockets).
 
 The core comparison is a pure function so it can be unit-tested with synthetic
-timestamps and no live terminal. A thin MT5-backed wrapper is provided for the
+timestamps and no network. A thin Tiingo-backed wrapper is provided for the
 monitor loop.
 """
 
@@ -11,7 +11,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from copilot.data import mt5_client
+from copilot.data import tiingo_client
 
 
 def detect_new_close(
@@ -38,16 +38,16 @@ def detect_new_close(
 
 
 def get_last_closed_candle_time(symbol: str, timeframe: str) -> datetime:
-    """Fetch the timestamp of the most recent closed candle from MT5.
+    """Fetch the timestamp of the most recent closed candle from Tiingo.
 
     Args:
-        symbol: Instrument symbol, e.g. ``\"EURUSD\"``.
+        symbol: Symbol in any common form, e.g. ``\"EURUSD\"``.
         timeframe: Timeframe code, e.g. ``\"M5\"``.
 
     Returns:
         A timezone-aware UTC datetime for the latest closed candle.
     """
-    frame = mt5_client.get_ohlc(symbol, timeframe, 1)
+    frame = tiingo_client.get_ohlc(symbol, timeframe, 1)
     return frame["time"].iloc[-1].to_pydatetime()
 
 
@@ -60,16 +60,16 @@ def is_new_candle_closed(
     """Detect whether a new candle has closed for ``symbol``/``timeframe``.
 
     Pure and testable: pass ``latest_closed_time`` to compare against
-    synthetic data without touching MT5. When it is omitted, the latest closed
-    candle time is fetched from the terminal.
+    synthetic data without any network call. When it is omitted, the latest
+    closed candle time is fetched from Tiingo.
 
     Args:
-        symbol: Instrument symbol.
+        symbol: Symbol in any common form.
         timeframe: Timeframe code.
         last_seen_time: Last processed candle time, or ``None`` if none yet.
         latest_closed_time: Optional injected latest closed candle time. When
-            provided, no MT5 call is made (used by tests and by callers that
-            already have the value).
+            provided, no network call is made (used by tests and by callers
+            that already have the value).
 
     Returns:
         ``(is_new, new_time)`` — see :func:`detect_new_close`.
@@ -82,11 +82,11 @@ def is_new_candle_closed(
 def last_closed_candles(symbol: str, timeframe: str, count: int) -> pd.DataFrame:
     """Return the last ``count`` closed candles as a DataFrame.
 
-    Thin wrapper over :func:`copilot.data.mt5_client.get_ohlc` for the monitor
-    loop and backtests.
+    Thin wrapper over :func:`copilot.data.tiingo_client.get_ohlc` for the
+    monitor loop and backtests.
 
     Args:
-        symbol: Instrument symbol.
+        symbol: Symbol in any common form.
         timeframe: Timeframe code.
         count: Number of closed candles to return.
 
@@ -94,4 +94,4 @@ def last_closed_candles(symbol: str, timeframe: str, count: int) -> pd.DataFrame
         DataFrame with columns ``[time, open, high, low, close, tick_volume]``,
         ordered oldest first.
     """
-    return mt5_client.get_ohlc(symbol, timeframe, count)
+    return tiingo_client.get_ohlc(symbol, timeframe, count)

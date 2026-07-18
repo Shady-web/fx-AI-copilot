@@ -1,6 +1,6 @@
 """Deterministic tests for the indicator engine (M2).
 
-All fixtures are hardcoded OHLC frames (no MT5), so computed values are
+All fixtures are hardcoded OHLC frames (no network), so computed values are
 reproducible. RSI and EMA are asserted against hand-computed known-good
 numbers; the rest are checked for shape, warmup behavior, and anchoring.
 """
@@ -259,6 +259,15 @@ def test_vwap_broker_offset_shifts_session_boundary() -> None:
     # 22:00 UTC resets: tp=20, then (20+22)/2 = 21 — NOT blended with the 10.
     assert vwap.iloc[1] == pytest.approx(20.0)
     assert vwap.iloc[2] == pytest.approx(21.0)
+
+
+def test_vwap_raises_when_volume_all_missing() -> None:
+    """VWAP raises a clear error when volume is unavailable (e.g. Tiingo FX)."""
+    df = _frame([10, 11, 12, 13])
+    # Simulate the Tiingo FX contract: tick_volume present but entirely NA.
+    df["tick_volume"] = pd.array([pd.NA] * len(df), dtype="Int64")
+    with pytest.raises(ValueError, match="VWAP requires volume"):
+        engine.compute(df, [{"name": "vwap"}])
 
 
 def test_atr_positive_with_leading_nan() -> None:
