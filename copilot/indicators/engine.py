@@ -258,20 +258,31 @@ def _vwap(
 ) -> list[tuple[str, pd.Series]]:
     """Session-anchored VWAP.
 
-    **Anchoring assumption:** the session resets at the start of each UTC
-    calendar day (``time`` floored to the day). Within a session VWAP is the
-    running sum of ``typical_price * tick_volume`` divided by the running sum
-    of ``tick_volume``, where ``typical_price = (high + low + close) / 3``.
-    This is the standard intraday anchor; a different anchor (e.g. broker
-    session open) can be added later as a param without touching ``compute``.
+    **Anchoring:** the session resets at the start of each *broker* trading
+    day. The forex convention is broker 00:00, and an MT5 server clock is
+    usually **not** UTC — so ``session_offset_hours`` shifts the UTC candle
+    time to broker local time before flooring to the day. Example: a broker on
+    UTC+2 uses ``session_offset_hours: 2`` so that 22:00 UTC (00:00 broker)
+    starts a new session. The default of ``0`` anchors to the UTC calendar day.
 
-    Params: none.
+    Within a session VWAP is the running sum of ``typical_price *
+    tick_volume`` over the running sum of ``tick_volume``, where
+    ``typical_price = (high + low + close) / 3``.
+
+    Params:
+        session_offset_hours: Broker UTC offset in hours (int/float, default
+            0). Set this to the broker's server-time offset so the daily
+            anchor matches the trader's MT5 chart.
     """
     _require(df, ["high", "low", "close", "tick_volume", "time"], "VWAP")
 
+    offset_hours = float(params.get("session_offset_hours", 0))
     typical = (df["high"] + df["low"] + df["close"]) / 3.0
     volume = df["tick_volume"]
-    session = pd.to_datetime(df["time"], utc=True).dt.floor("D")
+    broker_time = pd.to_datetime(df["time"], utc=True) + pd.Timedelta(
+        hours=offset_hours
+    )
+    session = broker_time.dt.floor("D")
 
     cum_pv = (typical * volume).groupby(session).cumsum()
     cum_vol = volume.groupby(session).cumsum()

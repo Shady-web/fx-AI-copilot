@@ -53,6 +53,47 @@ df = engine.compute(ohlc_df, specs)   # ohlc_df from mt5_client.get_ohlc(...)
   (Wilder's RSI/ATR, canonical EMA/MACD). See `requirements.txt` for why
   `pandas-ta` is optional rather than a hard dependency.
 
+## Indicator parity check (M2.5)
+
+`tools/parity_check.py` confirms the copilot's computed indicators match what
+MT5 actually shows on the same candles — catching wrong smoothing, seeding, or
+VWAP-anchor bugs before rules are built on top.
+
+**Why a manual fixture:** the `MetaTrader5` Python package does **not** expose
+indicator buffers (`iRSI`/`iMA`/`iATR` are MQL5, terminal-side only). Reference
+values are read by hand off MT5's **Data Window** and stored in a YAML fixture
+keyed by candle timestamp.
+
+**Populate a fixture:**
+1. Open the chart for the symbol + timeframe in MT5 and attach the indicators
+   with the same params as the fixture's `specs`.
+2. Open the Data Window (**Ctrl+D**), hover each candle, read the indicator
+   value and candle time.
+3. Record each into `tools/parity_fixtures/<symbol>_<timeframe>.yaml` under
+   `candles:`, keyed by the candle's **UTC** instant. The Data Window shows
+   *server* time (usually not UTC) — convert using your broker's offset so the
+   timestamps line up with the M1 data layer.
+4. For VWAP, set `session_offset_hours` to your broker's UTC offset so the daily
+   anchor matches the chart.
+
+See `tools/parity_fixtures/EURUSD_M5.yaml` for the format (placeholder values —
+replace with real Data Window reads).
+
+**Run** (needs a live terminal):
+```bash
+python -m copilot.tools.parity_check --fixture copilot/tools/parity_fixtures/EURUSD_M5.yaml
+```
+Prints a per-indicator diff table (max/mean abs diff, worst candle) and exits
+non-zero if any indicator exceeds tolerance. Warmup candles (first `length` per
+indicator) are excluded. The comparison logic itself is unit-tested without MT5.
+
+**Convention caveats to verify against the trader's chart:**
+- RSI/ATR use Wilder's smoothing (α = 1/length) — matches MT5.
+- VWAP anchors at broker 00:00 via `session_offset_hours` (MT5 server time is
+  usually not UTC).
+- MT5's built-in **MACD** uses an *SMA* signal line; this engine uses an EMA
+  signal line — expect signal/histogram divergence there by design.
+
 ## Install
 
 ```bash

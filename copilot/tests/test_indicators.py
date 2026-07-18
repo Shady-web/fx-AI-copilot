@@ -229,6 +229,38 @@ def test_vwap_session_anchoring_resets_daily() -> None:
     assert vwap.iloc[3] == pytest.approx(21.0)
 
 
+def test_vwap_broker_offset_shifts_session_boundary() -> None:
+    """A broker offset moves the daily reset off the UTC midnight boundary."""
+    # Broker on UTC+2: broker midnight is 22:00 UTC. The 22:00 UTC candle
+    # should therefore START a new session rather than continue the prior one.
+    df = pd.DataFrame(
+        {
+            "time": pd.to_datetime(
+                [
+                    "2021-01-01 21:55",  # broker 23:55 -> session of Jan 1 (broker)
+                    "2021-01-01 22:00",  # broker 00:00 -> NEW session (Jan 2 broker)
+                    "2021-01-01 22:05",  # broker 00:05 -> same new session
+                ],
+                utc=True,
+            ),
+            "open": [10.0, 20.0, 22.0],
+            "high": [11.0, 21.0, 23.0],
+            "low": [9.0, 19.0, 21.0],
+            "close": [10.0, 20.0, 22.0],
+            "tick_volume": [100, 100, 100],
+        }
+    )
+    out = engine.compute(
+        df, [{"name": "vwap", "params": {"session_offset_hours": 2}}]
+    )
+    vwap = out["vwap"]
+    # First candle is its own session.
+    assert vwap.iloc[0] == pytest.approx(10.0)
+    # 22:00 UTC resets: tp=20, then (20+22)/2 = 21 — NOT blended with the 10.
+    assert vwap.iloc[1] == pytest.approx(20.0)
+    assert vwap.iloc[2] == pytest.approx(21.0)
+
+
 def test_atr_positive_with_leading_nan() -> None:
     """ATR is NaN during warmup then strictly positive."""
     df = _frame([10, 11, 12, 11, 13, 12, 14, 13])
