@@ -42,12 +42,18 @@ Known convention caveats (verify against the trader's chart)
   default MACD, expect divergence there by design — compare the MACD *line*,
   or switch the trader's chart to an EMA-signal MACD.
 
-Run::
+Run (two steps, both need a live terminal)::
 
-    python -m copilot.tools.parity_check \\
+    # 1. Scaffold a fill-in fixture from live candles:
+    python -m copilot.tools.parity_check scaffold \\
+        --symbol EURUSD --timeframe M5 --rows 5 \\
+        --out copilot/tools/parity_fixtures/EURUSD_M5.yaml
+
+    # 2. Fill the blank fields from the Data Window, then compare:
+    python -m copilot.tools.parity_check check \\
         --fixture copilot/tools/parity_fixtures/EURUSD_M5.yaml
 
-Exits non-zero if any indicator exceeds its tolerance.
+The ``check`` command exits non-zero if any indicator exceeds its tolerance.
 """
 
 from __future__ import annotations
@@ -79,6 +85,18 @@ TOLERANCES: dict[str, float] = {
 }
 # Fallback tolerance for any indicator type not listed above.
 DEFAULT_TOLERANCE = 1e-4
+
+# Default indicator set for scaffolding a fixture — the six M2 indicators.
+# ``session_offset_hours`` starts at 0 (UTC); set it to the broker offset when
+# filling the fixture so VWAP anchors at broker 00:00.
+DEFAULT_SPECS: list[dict[str, Any]] = [
+    {"name": "sma", "params": {"length": 14}},
+    {"name": "ema", "params": {"length": 14}},
+    {"name": "rsi", "params": {"length": 14}},
+    {"name": "atr", "params": {"length": 14}},
+    {"name": "vwap", "params": {"session_offset_hours": 0}},
+    {"name": "macd", "params": {"fast": 12, "slow": 26, "signal": 9}},
+]
 
 
 @dataclass(frozen=True)
@@ -255,6 +273,112 @@ def format_table(results: list[IndicatorDiff]) -> str:
     return "\n".join(lines)
 
 
+def _fmt_value(value: Any) -> str:
+    """Format a computed value for a scaffold comment (compact, readable)."""
+    if value is None or (isinstance(value, float) and value != value):
+        return "nan"
+    return f"{float(value):.6g}"
+
+
+def build_scaffold(
+    symbol: str,
+    timeframe: str,
+    specs: list[dict[str, Any]],
+    computed: pd.DataFrame,
+    n_rows: int = 5,
+) -> str:
+    """Build a fill-in fixture YAML from computed candles.
+
+    Emits a fixture skeleton for the last ``n_rows`` candles: correct UTC
+    timestamps and indicator column names, with the reference fields left
+    **blank** for the user to fill from the MT5 Data Window. The copilot's own
+    computed value is shown in a comment next to each field as a sanity guide
+    (and so a gross mismatch is obvious while typing).
+
+    Left blank on purpose: a blank field parses to null → NaN → excluded from
+    the comparison (``n_compared == 0`` → reported as needing values), so an
+    unfilled fixture can't accidentally "pass" by comparing the copilot to
+    itself.
+
+    Args:
+        symbol: Instrument symbol.
+        timeframe: Timeframe code.
+        specs: Indicator specs used to compute ``computed``.
+        computed: Engine output including a ``time`` column.
+        n_rows: Number of trailing candles to include (default 5).
+
+    Returns:
+        The fixture YAML as a string.
+    """
+    columns = [_spec_column(spec) for spec in specs]
+    tail = computed.tail(n_rows)
+
+    header = yaml.safe_dump(
+        {"symbol": symbol, "timeframe": timeframe, "specs": specs},
+        sort_keys=False,
+        default_flow_style=False,
+    )
+
+    lines = [
+        "# Parity fixture scaffold — FILL IN the blank reference fields below.",
+        "# Each blank value must be replaced with the number read off the MT5",
+        "# Data Window (Ctrl+D) for that candle. The `# copilot:` comment shows",
+        "# what this engine computed, as a sanity guide — do NOT just copy it,",
+        "# that would compare the engine to itself. Blank fields are treated as",
+        "# missing and will be reported until you fill them.",
+        "#",
+        "# Timezone: the Data Window shows SERVER time (usually not UTC). These",
+        "# timestamps are UTC (from the M1 layer) — line candles up by instant,",
+        "# converting from server time using your broker's offset.",
+        "# For VWAP, set session_offset_hours (in specs) to your broker offset.",
+        "#",
+        "# Note: MT5's built-in MACD uses an SMA signal line; this engine uses an",
+        "# EMA signal line — expect macd_*_signal / _hist to diverge by design.",
+        "",
+        header.strip(),
+        "",
+        "candles:",
+    ]
+
+    for time_value, row in zip(tail["time"], tail.itertuples(index=False)):
+        row_map = dict(zip(computed.columns, row))
+        iso = pd.Timestamp(time_value).tz_convert("UTC").isoformat()
+        guide = "  ".join(f"{c}={_fmt_value(row_map.get(c))}" for c in columns)
+        lines.append(f'  - time: "{iso}"')
+        lines.append(f"    # copilot: {guide}")
+        for column in columns:
+            lines.append(f"    {column}:")  # blank -> fill from Data Window
+
+    return "\n".join(lines) + "\n"
+
+
+def scaffold_from_terminal(
+    symbol: str,
+    timeframe: str,
+    specs: list[dict[str, Any]],
+    count: int,
+    n_rows: int,
+) -> str:
+    """Pull candles from MT5, compute indicators, and build a fixture scaffold.
+
+    Args:
+        symbol: Instrument symbol.
+        timeframe: Timeframe code.
+        specs: Indicator specs to compute.
+        count: Closed candles to pull (cover warmup + the scaffold rows).
+        n_rows: Trailing candles to include in the scaffold.
+
+    Returns:
+        The fixture YAML as a string.
+    """
+    from copilot.data import mt5_client  # lazy: Windows-only package
+
+    with mt5_client.session():
+        df = mt5_client.get_ohlc(symbol, timeframe, count)
+    computed = engine.compute(df, specs)
+    return build_scaffold(symbol, timeframe, specs, computed, n_rows)
+
+
 def run_parity(fixture: Fixture, count: int) -> list[IndicatorDiff]:
     """Fetch candles from MT5, compute indicators, and compare to the fixture.
 
@@ -287,22 +411,8 @@ def run_parity(fixture: Fixture, count: int) -> list[IndicatorDiff]:
     return compare(computed, fixture.reference, tolerances, warmups)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point. Returns a process exit code (0 pass, 1 fail)."""
-    parser = argparse.ArgumentParser(description="MT5 indicator parity check")
-    parser.add_argument(
-        "--fixture",
-        required=True,
-        help="Path to a parity fixture YAML.",
-    )
-    parser.add_argument(
-        "--count",
-        type=int,
-        default=500,
-        help="Closed candles to pull from MT5 (default 500).",
-    )
-    args = parser.parse_args(argv)
-
+def _run_check(args: argparse.Namespace) -> int:
+    """Handle the ``check`` subcommand."""
     fixture = load_fixture(args.fixture)
     print(f"Parity check: {fixture.symbol} {fixture.timeframe}")
     results = run_parity(fixture, args.count)
@@ -310,10 +420,61 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = [r.column for r in results if not r.passed]
     if failed:
-        print(f"\nFAIL — diverging indicators: {', '.join(failed)}")
+        print(f"\nFAIL — diverging (or unfilled) indicators: {', '.join(failed)}")
         return 1
     print("\nPASS — all indicators within tolerance.")
     return 0
+
+
+def _run_scaffold(args: argparse.Namespace) -> int:
+    """Handle the ``scaffold`` subcommand."""
+    specs = load_fixture(args.specs_from).specs if args.specs_from else DEFAULT_SPECS
+    yaml_text = scaffold_from_terminal(
+        args.symbol, args.timeframe, specs, args.count, args.rows
+    )
+    if args.out:
+        Path(args.out).write_text(yaml_text, encoding="utf-8")
+        print(f"Wrote scaffold to {args.out} — fill in the blank fields.")
+    else:
+        print(yaml_text)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point. Returns a process exit code (0 pass, 1 fail)."""
+    parser = argparse.ArgumentParser(description="MT5 indicator parity check")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    check = sub.add_parser("check", help="Compare engine values to a fixture.")
+    check.add_argument("--fixture", required=True, help="Parity fixture YAML.")
+    check.add_argument(
+        "--count", type=int, default=500,
+        help="Closed candles to pull from MT5 (default 500).",
+    )
+    check.set_defaults(func=_run_check)
+
+    scaffold = sub.add_parser(
+        "scaffold", help="Generate a fill-in fixture from live candles."
+    )
+    scaffold.add_argument("--symbol", required=True, help="e.g. EURUSD")
+    scaffold.add_argument("--timeframe", required=True, help="e.g. M5")
+    scaffold.add_argument(
+        "--count", type=int, default=500,
+        help="Closed candles to pull from MT5 (default 500).",
+    )
+    scaffold.add_argument(
+        "--rows", type=int, default=5,
+        help="Trailing candles to include in the scaffold (default 5).",
+    )
+    scaffold.add_argument(
+        "--specs-from", default=None,
+        help="Reuse the specs from an existing fixture (default: the six).",
+    )
+    scaffold.add_argument("--out", default=None, help="Write YAML here.")
+    scaffold.set_defaults(func=_run_scaffold)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
 
 
 if __name__ == "__main__":  # pragma: no cover

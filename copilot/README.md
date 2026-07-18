@@ -64,28 +64,35 @@ indicator buffers (`iRSI`/`iMA`/`iATR` are MQL5, terminal-side only). Reference
 values are read by hand off MT5's **Data Window** and stored in a YAML fixture
 keyed by candle timestamp.
 
-**Populate a fixture:**
-1. Open the chart for the symbol + timeframe in MT5 and attach the indicators
-   with the same params as the fixture's `specs`.
-2. Open the Data Window (**Ctrl+D**), hover each candle, read the indicator
-   value and candle time.
-3. Record each into `tools/parity_fixtures/<symbol>_<timeframe>.yaml` under
-   `candles:`, keyed by the candle's **UTC** instant. The Data Window shows
-   *server* time (usually not UTC) — convert using your broker's offset so the
-   timestamps line up with the M1 data layer.
-4. For VWAP, set `session_offset_hours` to your broker's UTC offset so the daily
-   anchor matches the chart.
+**Two-step workflow** (both need a live MT5 terminal):
 
-See `tools/parity_fixtures/EURUSD_M5.yaml` for the format (placeholder values —
-replace with real Data Window reads).
-
-**Run** (needs a live terminal):
+**1. Scaffold a fixture** — pulls real candles, computes the copilot's values,
+and writes a fill-in fixture with correct UTC timestamps and column names
+(reference fields left blank; copilot values shown in comments as a guide):
 ```bash
-python -m copilot.tools.parity_check --fixture copilot/tools/parity_fixtures/EURUSD_M5.yaml
+python -m copilot.tools.parity_check scaffold \
+    --symbol EURUSD --timeframe M5 --rows 5 \
+    --out copilot/tools/parity_fixtures/EURUSD_M5.yaml
+```
+
+**2. Fill in the blanks from MT5**, then run the check:
+- Open the EURUSD M5 chart, attach the indicators with the params in the
+  fixture's `specs`, open the Data Window (**Ctrl+D**), and for each candle read
+  the indicator value and type it into the matching blank field.
+- The Data Window shows *server* time (usually not UTC); the fixture timestamps
+  are UTC — line candles up by instant using your broker's offset.
+- Set `session_offset_hours` in the VWAP spec to your broker's UTC offset so the
+  daily anchor matches the chart.
+
+```bash
+python -m copilot.tools.parity_check check \
+    --fixture copilot/tools/parity_fixtures/EURUSD_M5.yaml
 ```
 Prints a per-indicator diff table (max/mean abs diff, worst candle) and exits
-non-zero if any indicator exceeds tolerance. Warmup candles (first `length` per
-indicator) are excluded. The comparison logic itself is unit-tested without MT5.
+non-zero if any indicator exceeds tolerance or is still unfilled. Warmup candles
+(first `length` per indicator) are excluded. The comparison and scaffold logic
+are unit-tested without MT5. `tools/parity_fixtures/EURUSD_M5.yaml` ships as a
+format example (placeholder values — overwrite with a real scaffold + reads).
 
 **Convention caveats to verify against the trader's chart:**
 - RSI/ATR use Wilder's smoothing (α = 1/length) — matches MT5.

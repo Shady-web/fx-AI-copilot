@@ -119,6 +119,63 @@ def test_spec_column_defaults_match_engine() -> None:
     assert pc._spec_column({"name": "ema", "column": "custom"}) == "custom"
 
 
+def test_build_scaffold_blank_fields_and_correct_columns() -> None:
+    """Scaffold emits real timestamps + column names with blank reference fields.
+
+    A blank reference field must round-trip through load_fixture as NaN so an
+    unfilled scaffold is reported as needing values (never a false pass).
+    """
+    from copilot.indicators import engine
+
+    times = pd.date_range("2024-01-15 09:00", periods=20, freq="5min", tz="UTC")
+    close = pd.Series([1.10 + i * 1e-4 for i in range(20)])
+    df = pd.DataFrame(
+        {
+            "time": times,
+            "open": close,
+            "high": close + 1e-4,
+            "low": close - 1e-4,
+            "close": close,
+            "tick_volume": range(100, 120),
+        }
+    )
+    specs = [
+        {"name": "ema", "params": {"length": 14}},
+        {"name": "rsi", "params": {"length": 14}},
+    ]
+    computed = engine.compute(df, specs)
+
+    text = pc.build_scaffold("EURUSD", "M5", specs, computed, n_rows=3)
+
+    # Column names and a copilot guide comment are present.
+    assert "ema_14:" in text
+    assert "rsi_14:" in text
+    assert "# copilot:" in text
+
+    # Round-trips: 3 candles, blank reference values -> NaN, comparison reports
+    # them as unfilled (n_compared == 0) rather than passing.
+    parsed = pc.load_fixture(_write_tmp(text))
+    assert len(parsed.reference) == 3
+    warmups = {c: 0 for c in parsed.reference.columns}
+    tols = {c: 1.0 for c in parsed.reference.columns}
+    results = pc.compare(computed.set_index("time"), parsed.reference, tols, warmups)
+    for r in results:
+        assert r.n_compared == 0
+        assert not r.passed
+
+
+def _write_tmp(text: str) -> Path:
+    """Write text to a temp file and return its path (test helper)."""
+    import tempfile
+
+    fd = tempfile.NamedTemporaryFile(
+        mode="w", suffix=".yaml", delete=False, encoding="utf-8"
+    )
+    fd.write(text)
+    fd.close()
+    return Path(fd.name)
+
+
 def test_load_example_fixture() -> None:
     """The shipped example fixture parses into a usable Fixture."""
     fixture_path = (
