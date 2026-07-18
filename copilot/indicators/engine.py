@@ -269,24 +269,27 @@ def _vwap(
     tick_volume`` over the running sum of ``tick_volume``, where
     ``typical_price = (high + low + close) / 3``.
 
-    **Volume requirement:** VWAP needs real volume. The Tiingo FX source does
-    not provide it (``tick_volume`` is all-NA), so this raises a clear error
-    rather than emit garbage. Disable VWAP in config when using an FX source
-    without volume, or supply a source that has it.
+    **Volume requirement:** VWAP needs real volume. If ``tick_volume`` is
+    missing or entirely null — as on the Tiingo FX feed, which provides no
+    volume — this raises a clear ``ValueError`` rather than returning NaN
+    silently or substituting a volume proxy. Disable VWAP in config on such a
+    feed, or supply a volume-bearing data source.
 
     Params:
         session_offset_hours: Broker UTC offset in hours (int/float, default
             0). Set this to the source's session offset so the daily anchor
             matches the trader's chart.
     """
-    _require(df, ["high", "low", "close", "tick_volume", "time"], "VWAP")
+    _require(df, ["high", "low", "close", "time"], "VWAP")
 
-    volume = df["tick_volume"]
-    if len(df) > 0 and volume.isna().all():
+    volume_missing = "tick_volume" not in df.columns
+    volume = None if volume_missing else df["tick_volume"]
+    if volume_missing or (len(df) > 0 and volume.isna().all()):
         raise ValueError(
-            "VWAP requires volume, but 'tick_volume' is entirely missing "
-            "(the Tiingo FX source provides no volume). Disable VWAP in config "
-            "or use a data source that includes volume."
+            "VWAP requires a volume-bearing data source, but 'tick_volume' is "
+            "missing or entirely null on the current feed (e.g. Tiingo FX "
+            "provides no volume). VWAP is unavailable here — disable it in "
+            "config or use a data source that includes volume."
         )
 
     offset_hours = float(params.get("session_offset_hours", 0))

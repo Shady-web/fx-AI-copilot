@@ -261,12 +261,19 @@ def test_vwap_broker_offset_shifts_session_boundary() -> None:
     assert vwap.iloc[2] == pytest.approx(21.0)
 
 
-def test_vwap_raises_when_volume_all_missing() -> None:
-    """VWAP raises a clear error when volume is unavailable (e.g. Tiingo FX)."""
+def test_vwap_raises_when_volume_all_null() -> None:
+    """VWAP raises a clear error when tick_volume is entirely null (Tiingo FX)."""
     df = _frame([10, 11, 12, 13])
     # Simulate the Tiingo FX contract: tick_volume present but entirely NA.
     df["tick_volume"] = pd.array([pd.NA] * len(df), dtype="Int64")
-    with pytest.raises(ValueError, match="VWAP requires volume"):
+    with pytest.raises(ValueError, match="VWAP requires a volume-bearing data source"):
+        engine.compute(df, [{"name": "vwap"}])
+
+
+def test_vwap_raises_when_volume_column_missing() -> None:
+    """VWAP raises the same clear error when tick_volume is absent entirely."""
+    df = _frame([10, 11, 12, 13]).drop(columns=["tick_volume"])
+    with pytest.raises(ValueError, match="VWAP requires a volume-bearing data source"):
         engine.compute(df, [{"name": "vwap"}])
 
 

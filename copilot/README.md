@@ -97,15 +97,46 @@ df = engine.compute(ohlc_df, specs)   # ohlc_df from tiingo_client.get_ohlc(...)
   (Wilder's RSI/ATR, canonical EMA/MACD). See `requirements.txt` for why
   `pandas-ta` is optional rather than a hard dependency.
 
-## Indicator parity check (calibration)
+## Indicator validation (calibration)
 
-`tools/parity_check.py` confirms the copilot's computed indicators match what a
-trusted charting platform (e.g. TradingView) shows on the same candles —
-catching wrong smoothing or seeding before rules are built on top. Reference
-values are read by hand off the platform and stored in a YAML fixture keyed by
-candle timestamp. `scaffold` generates a fill-in fixture with correct
-timestamps and column names; `check` compares and exits non-zero on divergence.
-See the module docstring for the two-step workflow. VWAP is omitted (no volume).
+Indicators are validated in two layers, because Tiingo's FX feed is **not** a
+TradingView data source (TradingView uses OANDA/FXCM/etc.) — so comparing raw
+numbers to a TradingView chart would mix *formula errors* with *feed
+differences* and isolate nothing.
+
+**Layer 1 (authoritative) — formula correctness on fixed data.**
+`tests/test_indicator_validation.py` checks every M2 indicator against an
+*independently written* naive implementation
+(`tests/fixtures/naive_indicators.py`) on a fixed, hardcoded OHLC series
+(`tests/fixtures/reference_series.py`) — agreement to `1e-9` across all bars,
+including the warmup window. It explicitly pins the known traps:
+- **RSI/ATR use Wilder's smoothing** (α = 1/length), not standard EMA
+  (α = 2/(length+1)) — asserted by showing the EMA-smoothed variant diverges.
+- **ATR True Range includes the previous close** (`max(H−L, |H−prevC|,
+  |L−prevC|)`).
+- **EMA is first-value-seeded** (`adjust=False`), not SMA-seeded — the first
+  `length` bars are tested explicitly.
+- **MACD signal is seeded off the MACD line**, not price.
+
+Fully deterministic and offline — runs in CI with **no API token**.
+
+**Layer 2 (sanity only) — live-chart spot check.**
+`tools/sanity_check.py` prints the latest indicator values for a pair/timeframe
+to eyeball against any FX chart (RSI in 0–100, ATR positive, EMA near price).
+Small differences vs. TradingView are **expected** (feeds differ) — this only
+catches gross errors; Layer 1 is authoritative.
+
+```bash
+python -m copilot.tools.sanity_check --symbol EURUSD --timeframe M5   # needs a token
+```
+
+**VWAP** is not validated: Tiingo FX has no volume, so it is unavailable —
+requesting it raises a clear error (see the VWAP note above). A volume-bearing
+data source would be required to enable it.
+
+> `tools/parity_check.py` also remains as an optional manual cross-feed check
+> (fill a YAML fixture from any chart and diff), but Layer 1 above is the real
+> validation.
 
 ## Install
 
